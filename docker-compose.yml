@@ -1,0 +1,171 @@
+# docker-compose.yml
+# Lakehouse Architecture Demo — Medallion Pattern
+#
+# Services:
+#   postgres          — Airflow metadata database
+#   airflow-init      — DB migration + admin user creation (runs once, exits)
+#   airflow-webserver — Airflow UI (http://localhost:8080)
+#   airflow-scheduler — DAG scheduling and task execution
+#   streamlit         — Dashboard UI (http://localhost:8501)
+#
+# Usage:
+#   make setup && make up
+#   Trigger pipeline: make trigger-pipeline  OR  use Airflow UI at localhost:8080
+
+x-airflow-common: &airflow-common
+  build:
+    context: .
+    dockerfile: docker/airflow/Dockerfile
+  # platform: linux/amd64  # Uncomment for Apple Silicon if ARM64 image not available
+  environment: &airflow-common-env
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://${POSTGRES_USER:-airflow}:${POSTGRES_PASSWORD:-airflow}@postgres:5432/${POSTGRES_DB:-airflow}
+    AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW_FERNET_KEY}
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "true"
+    AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    AIRFLOW__API__AUTH_BACKENDS: "airflow.api.auth.backend.basic_auth,airflow.api.auth.backend.session"
+    AIRFLOW__WEBSERVER__SECRET_KEY: ${AIRFLOW_SECRET_KEY}
+    AIRFLOW__WEBSERVER__EXPOSE_CONFIG: "true"
+    AIRFLOW__SCHEDULER__DAG_DIR_LIST_INTERVAL: "30"
+    AIRFLOW__LOGGING__LOGGING_LEVEL: INFO
+    # Java and PySpark environment
+    JAVA_HOME: /usr/lib/jvm/java-17-openjdk-amd64
+    PYSPARK_PYTHON: python3
+    # Ivy cache for Iceberg JARs — persisted across container restarts
+    IVY_CACHE: /opt/airflow/ivy_cache
+    # Project paths (match volume mount paths below)
+    LAKEHOUSE_ROOT: /opt/airflow/lakehouse
+    GX_ROOT: /opt/airflow/great_expectations
+    DBT_PROJECT_DIR: /opt/airflow/dbt_project
+    SILVER_ICEBERG_PATH: /opt/airflow/lakehouse/warehouse/silver/yellow_taxi_clean
+    GOLD_OUTPUT_PATH: /opt/airflow/lakehouse
+  volumes:
+    - ./dags:/opt/airflow/dags
+    - ./scripts:/opt/airflow/scripts
+    - ./lakehouse:/opt/airflow/lakehouse
+    - ./dbt_project:/opt/airflow/dbt_project
+    - ./great_expectations:/opt/airflow/great_expectations
+    - ./logs:/opt/airflow/logs
+    - ivy_cache:/opt/airflow/ivy_cache
+  depends_on:
+    postgres:
+      condition: service_healthy
+  # User UID must match AIRFLOW_UID in .env to avoid volume permission issues
+  # Run `echo "AIRFLOW_UID=$(id -u)" >> .env` before first start on macOS
+  user: "${AIRFLOW_UID:-50000}:0"
+  networks:
+    - lakehouse_net
+
+services:
+  # ── PostgreSQL (Airflow metadata store) ─────────────────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-airflow}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-airflow}
+      POSTGRES_DB: ${POSTGRES_DB:-airflow}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "${POSTGRES_USER:-airflow}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+    networks:
+      - lakehouse_net
+
+  # ── Airflow Init (runs DB migration + creates admin user, then exits) ────────
+  airflow-init:
+    <<: *airflow-common
+    command: >
+      bash -c "
+        airflow db migrate &&
+        airflow users create
+          --username admin
+          --password admin
+          --firstname Lakehouse
+          --lastname Demo
+          --role Admin
+          --email admin@lakehouse.local &&
+        echo 'Airflow initialization complete'
+      "
+    restart: on-failure
+    # Override user to root for init (needs to write to certain Airflow dirs)
+    user: "0:0"
+
+  # ── Airflow Webserver ────────────────────────────────────────────────────────
+  airflow-webserver:
+    <<: *airflow-common
+    command: webserver
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 15s
+      retries: 5
+      start_period: 60s
+    restart: unless-stopped
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+
+  # ── Airflow Scheduler ────────────────────────────────────────────────────────
+  airflow-scheduler:
+    <<: *airflow-common
+    command: scheduler
+    healthcheck:
+      test: ["CMD-SHELL", "airflow jobs check --job-type SchedulerJob --hostname \"$${HOSTNAME}\""]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+    restart: unless-stopped
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+
+  # ── Streamlit Dashboard ──────────────────────────────────────────────────────
+  streamlit:
+    build:
+      context: .
+      dockerfile: docker/streamlit/Dockerfile
+    ports:
+      - "8501:8501"
+    volumes:
+      - ./streamlit_app:/app
+      - ./lakehouse:/data/lakehouse:ro    # Read-only access to entire lakehouse
+    environment:
+      # Points to the dbt_catalog.duckdb file written by dbt prod target
+      GOLD_PATH: /data/lakehouse
+      LAKEHOUSE_ROOT: /data/lakehouse
+    networks:
+      - lakehouse_net
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8501/_stcore/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    restart: unless-stopped
+
+# ── Volumes ──────────────────────────────────────────────────────────────────
+volumes:
+  postgres_data:
+    name: lakehouse_postgres_data
+  ivy_cache:
+    name: lakehouse_ivy_cache    # Persists Iceberg JARs — avoids re-downloading on restart
+
+# ── Networks ─────────────────────────────────────────────────────────────────
+networks:
+  lakehouse_net:
+    name: lakehouse_net
+    driver: bridge

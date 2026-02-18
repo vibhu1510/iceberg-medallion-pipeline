@@ -1,0 +1,41 @@
+# dbt_project/profiles.yml
+# dbt-duckdb connection profiles for the Lakehouse Demo
+#
+# Two targets:
+#   dev  — in-memory DuckDB, used for local development and CI/CD
+#           No file locking issues, no persistent state between runs.
+#   prod — file-based DuckDB catalog at /opt/airflow/lakehouse/dbt_catalog.duckdb
+#           Used by the Airflow DAG inside the Docker container.
+#
+# The DuckDB engine reads Silver Iceberg Parquet files directly via glob patterns
+# defined in models/sources.yml — no Spark Thrift server required.
+#
+# Reference: https://github.com/duckdb/dbt-duckdb
+
+nyc_taxi_lakehouse:
+  target: dev
+  outputs:
+
+    # ── Development / CI target ────────────────────────────────────────────
+    dev:
+      type: duckdb
+      path: ":memory:"
+      threads: 4
+      extensions:
+        - parquet        # Read Parquet files natively
+      settings:
+        memory_limit: "4GB"
+        threads: 4
+
+    # ── Production target (used by Airflow DAG) ────────────────────────────
+    prod:
+      type: duckdb
+      # File-based catalog persists Gold tables between runs.
+      # Path must be writable from the Airflow container.
+      path: "{{ env_var('GOLD_OUTPUT_PATH', '/opt/airflow/lakehouse') }}/dbt_catalog.duckdb"
+      threads: 4
+      extensions:
+        - parquet
+      settings:
+        memory_limit: "4GB"
+        threads: 4

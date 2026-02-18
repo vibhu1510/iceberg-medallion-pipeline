@@ -1,0 +1,8 @@
+# streamlit_app/requirements.txt
+# Dashboard dependencies — lightweight, no Spark or Java required
+
+streamlit==1.40.2
+duckdb==1.1.3
+plotly==5.24.1
+pandas==2.2.3
+pyarrow==17.0.0

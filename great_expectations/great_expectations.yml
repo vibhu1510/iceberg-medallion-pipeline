@@ -1,0 +1,64 @@
+# great_expectations/great_expectations.yml
+# Great Expectations context configuration for the Lakehouse Demo.
+#
+# The Silver transformation script (silver_transform.py) uses an EPHEMERAL
+# GX context (gx.get_context(mode="ephemeral")) — it does NOT use this file.
+# This file configures a persistent GX context for interactive exploration
+# and for storing validation results as Data Docs (HTML reports).
+#
+# Usage:
+#   # From the Airflow container or a local Python venv with GX installed:
+#   cd /opt/airflow
+#   great_expectations --v3-api checkpoint run bronze_checkpoint
+#
+# Reference: https://docs.greatexpectations.io/docs/
+
+config_version: 3
+datasources: {}
+
+# ── Stores ────────────────────────────────────────────────────────────────────
+# Store backends define where GX persists expectations and validation results.
+# Using filesystem backends for local-only operation.
+stores:
+  validations_store:
+    class_name: ValidationsStore
+    store_backend:
+      class_name: TupleFilesystemStoreBackend
+      base_directory: /opt/airflow/great_expectations/validations
+
+  expectations_store:
+    class_name: ExpectationsStore
+    store_backend:
+      class_name: TupleFilesystemStoreBackend
+      base_directory: /opt/airflow/great_expectations/expectations
+
+  checkpoint_store:
+    class_name: CheckpointStore
+    store_backend:
+      class_name: TupleFilesystemStoreBackend
+      base_directory: /opt/airflow/great_expectations/checkpoints
+
+  evaluation_parameter_store:
+    class_name: EvaluationParameterStore
+
+validations_store_name: validations_store
+expectations_store_name: expectations_store
+checkpoint_store_name: checkpoint_store
+evaluation_parameter_store_name: evaluation_parameter_store
+
+# ── Data Docs ─────────────────────────────────────────────────────────────────
+# Data Docs are HTML reports showing expectation suites and validation results.
+# Served locally — open the index.html in a browser after running a checkpoint.
+data_docs_sites:
+  local_site:
+    class_name: SiteBuilder
+    store_backend:
+      class_name: TupleFilesystemStoreBackend
+      base_directory: /opt/airflow/great_expectations/uncommitted/data_docs/local_site/
+    site_index_builder:
+      class_name: DefaultSiteIndexBuilder
+
+# ── Anonymous Usage Statistics ────────────────────────────────────────────────
+# Disabled for a self-hosted demo project
+anonymous_usage_statistics:
+  enabled: false

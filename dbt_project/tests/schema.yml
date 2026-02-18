@@ -1,0 +1,104 @@
+# dbt_project/tests/schema.yml
+# Column-level dbt tests for Gold layer models
+#
+# These tests run as part of `dbt test` and validate that the Gold layer
+# meets quality assertions after transformation. They run in the Airflow
+# DAG as the `dbt_test_gold` task (after `dbt_run_gold`).
+# They also run in GitHub Actions CI against fixture data.
+
+version: 2
+
+models:
+  # ── fct_daily_trips ──────────────────────────────────────────────────────
+  - name: fct_daily_trips
+    description: >
+      Daily aggregated trip metrics. Primary fact table for the dashboard.
+      Grain: one row per pickup_date.
+
+    columns:
+      - name: pickup_date
+        description: "Calendar date of trip pickups"
+        data_tests:
+          - not_null
+          - unique
+
+      - name: total_trips
+        description: "Count of trips on this date"
+        data_tests:
+          - not_null
+
+      - name: total_fare_revenue
+        description: "Sum of fare_amount for the day"
+        data_tests:
+          - not_null
+
+      - name: total_revenue
+        description: "Sum of total_amount (fare + surcharges + tips + tolls)"
+        data_tests:
+          - not_null
+
+      - name: avg_trip_distance_miles
+        description: "Average trip distance for the day"
+        data_tests:
+          - not_null
+
+      - name: avg_trip_duration_minutes
+        description: "Average trip duration in minutes"
+        data_tests:
+          - not_null
+
+  # ── rpt_monthly_summary ──────────────────────────────────────────────────
+  - name: rpt_monthly_summary
+    description: >
+      Monthly summary for the dashboard landing page.
+      Grain: one row per (data_year, data_month).
+
+    columns:
+      - name: month_start
+        description: "First day of the month (DATE_TRUNC result)"
+        data_tests:
+          - not_null
+          - unique
+
+      - name: total_trips
+        description: "Total trips in the month"
+        data_tests:
+          - not_null
+
+      - name: total_revenue
+        description: "Total revenue in the month"
+        data_tests:
+          - not_null
+
+      - name: avg_fare
+        description: "Average fare amount"
+        data_tests:
+          - not_null
+
+  # ── dim_payment_type ─────────────────────────────────────────────────────
+  - name: dim_payment_type
+    description: >
+      Payment type dimension with revenue statistics per payment method.
+      Grain: one row per payment_type.
+
+    columns:
+      - name: payment_type
+        description: "Payment type code (1-5)"
+        data_tests:
+          - not_null
+          - unique
+
+      - name: payment_type_desc
+        description: "Human-readable payment method name"
+        data_tests:
+          - not_null
+
+      - name: total_trips
+        description: "Total trips using this payment method"
+        data_tests:
+          - not_null
+
+      - name: total_revenue
+        description: "Total revenue from this payment method"
+        data_tests:
+          - not_null

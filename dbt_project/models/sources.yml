@@ -1,0 +1,85 @@
+# dbt_project/models/sources.yml
+# Defines the Silver layer Iceberg Parquet files as dbt external sources.
+#
+# HOW THIS WORKS:
+# PySpark writes Iceberg data to a specific directory layout:
+#   {LAKEHOUSE_ROOT}/warehouse/silver/yellow_taxi_clean/
+#     ├── metadata/           ← Iceberg metadata (JSON, Avro) — dbt ignores this
+#     └── data/               ← Actual Parquet data files
+#         ├── _year=2024/
+#         │   ├── _month=1/
+#         │   │   └── 00000-0-xxx.parquet
+#         │   └── _month=2/
+#         │       └── 00000-0-xxx.parquet
+#         └── _year=2024/
+#             └── _month=3/
+#
+# DuckDB reads these directly via read_parquet() with a glob pattern.
+# hive_partitioning=true makes DuckDB parse _year= and _month= as columns.
+#
+# IMPORTANT: The `external_location` syntax is specific to dbt-duckdb.
+# Ref: https://github.com/duckdb/dbt-duckdb#reading-external-files
+
+version: 2
+
+sources:
+  - name: silver
+    description: >
+      Silver layer — cleaned and validated NYC Yellow Taxi trip records.
+      Data is stored as Parquet files in the Iceberg Hadoop catalog warehouse.
+      PySpark writes these files during the silver_transform step.
+    meta:
+      # dbt-duckdb external source: DuckDB reads Parquet files via glob
+      # The hive_partitioning=true option parses _year= and _month= directory
+      # names as virtual columns, making them available in SQL queries.
+      external_location: >
+        read_parquet(
+          '{{ var("silver_iceberg_path") }}/data/**/*.parquet',
+          hive_partitioning = true,
+          union_by_name = true
+        )
+
+    tables:
+      - name: yellow_taxi_clean
+        description: >
+          Cleaned NYC Yellow Taxi trip records with derived columns.
+          Nulls, outliers, and invalid values removed by silver_transform.py.
+          Enriched with trip_duration_minutes, is_airport_trip, payment_type_desc.
+        columns:
+          - name: vendor_id
+            description: "Taxi vendor: 1=Creative Mobile Technologies, 2=VeriFone"
+            data_tests:
+              - not_null
+              - accepted_values:
+                  values: [1, 2]
+
+          - name: tpep_pickup_datetime
+            description: "Trip start timestamp (metered pickup)"
+            data_tests:
+              - not_null
+
+          - name: tpep_dropoff_datetime
+            description: "Trip end timestamp (metered dropoff)"
+            data_tests:
+              - not_null
+
+          - name: fare_amount
+            description: "Meter fare in USD (excludes tips, tolls, surcharges)"
+            data_tests:
+              - not_null
+
+          - name: payment_type
+            description: "Payment method code: 1=Credit card, 2=Cash, 3=No charge, 4=Dispute, 5=Unknown"
+            data_tests:
+              - accepted_values:
+                  values: [1, 2, 3, 4, 5]
+
+          - name: trip_duration_minutes
+            description: "Derived: (dropoff - pickup) in minutes"
+            data_tests:
+              - not_null
+
+          - name: is_airport_trip
+            description: "Derived: true if pickup or dropoff was at JFK (132), LGA (138), or EWR (1)"
+            data_tests:
+              - not_null

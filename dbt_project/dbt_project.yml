@@ -1,0 +1,51 @@
+# dbt_project/dbt_project.yml
+# NYC Taxi Lakehouse — dbt Project Configuration
+#
+# Transformation layer: Silver (Iceberg Parquet) → Gold (DuckDB catalog tables)
+# Engine: dbt-duckdb reads Parquet via glob, outputs persistent DuckDB tables.
+
+name: "nyc_taxi_lakehouse"
+version: "1.0.0"
+config-version: 2
+
+# Must match the profile name in profiles.yml
+profile: "nyc_taxi_lakehouse"
+
+# Model, test, and seed directory paths (relative to dbt_project/)
+model-paths: ["models"]
+test-paths: ["tests"]
+seed-paths: ["seeds"]
+macro-paths: ["macros"]
+snapshot-paths: ["snapshots"]
+
+target-path: "target"
+clean-targets:
+  - "target"
+  - "dbt_packages"
+
+# ── Model configuration by directory ──────────────────────────────────────────
+models:
+  nyc_taxi_lakehouse:
+    # Staging: thin views over Silver Parquet sources — no data written to disk
+    staging:
+      +materialized: view
+      +docs:
+        node_color: "#F5A623"
+
+    # Marts: Gold layer tables — persisted as DuckDB tables in dbt_catalog.duckdb
+    # These are what the Streamlit dashboard reads.
+    marts:
+      +materialized: table
+      +docs:
+        node_color: "#4CAF50"
+
+# ── Project variables ──────────────────────────────────────────────────────────
+# Override with env vars at runtime (see profiles.yml and dbt run --vars)
+vars:
+  # Path to the Silver Iceberg table's data directory.
+  # PySpark writes Iceberg data files here:
+  #   {LAKEHOUSE_ROOT}/warehouse/silver/yellow_taxi_clean/data/**/*.parquet
+  silver_iceberg_path: "{{ env_var('SILVER_ICEBERG_PATH', '/opt/airflow/lakehouse/warehouse/silver/yellow_taxi_clean') }}"
+
+  # Gold output path (used only for reference; dbt-duckdb writes to dbt_catalog.duckdb)
+  gold_output_path: "{{ env_var('GOLD_OUTPUT_PATH', '/opt/airflow/lakehouse') }}"
